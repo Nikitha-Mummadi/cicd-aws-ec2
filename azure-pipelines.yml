@@ -1,0 +1,50 @@
+trigger:
+  - main
+
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  pythonVersion: '3.12'
+
+stages:
+  - stage: Build
+    jobs:
+      - job: Build
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(pythonVersion)
+          - script: |
+              python -m pip install -r requirements.txt
+              python -m py_compile app.py
+            displayName: Install and compile
+
+  - stage: Test
+    dependsOn: Build
+    jobs:
+      - job: Test
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(pythonVersion)
+          - script: |
+              python -m pip install -r requirements.txt
+              python -m pytest --junitxml=results.xml
+            displayName: Run tests
+          - task: PublishTestResults@2
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFiles: results.xml
+
+  - stage: Package
+    dependsOn: Test
+    jobs:
+      - job: Package
+        steps:
+          - script: tar -czf $(Build.ArtifactStagingDirectory)/app-$(Build.BuildId).tar.gz app.py requirements.txt
+            displayName: Create versioned package
+          - publish: $(Build.ArtifactStagingDirectory)
+            artifact: app
