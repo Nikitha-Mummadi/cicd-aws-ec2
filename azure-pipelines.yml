@@ -85,4 +85,5 @@ stages:
                     ssh $OPTS "ec2-user@$EC2_IP" "bash -s -- $RELEASE" < deploy.sh
                   displayName: Deploy over SSH
                   env:
+                    AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
                     AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
