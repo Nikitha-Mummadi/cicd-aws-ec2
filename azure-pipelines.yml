@@ -48,3 +48,41 @@ stages:
             displayName: Create versioned package
           - publish: $(Build.ArtifactStagingDirectory)
             artifact: app
+  - stage: Deploy
+    dependsOn: Package
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    variables:
+      - group: aws-deploy
+    jobs:
+      - deployment: DeployDev
+        environment: dev
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                - task: DownloadSecureFile@1
+                  name: sshKey
+                  inputs:
+                    secureFile: cicd-key.pem
+                - bash: |
+                    set -euo pipefail
+                    RELEASE="app-$(Build.BuildId)"
+                    KEY="$(sshKey.secureFilePath)"
+                    chmod 600 "$KEY"
+
+                    EC2_IP=$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+                    if [ "$EC2_IP" = "None" ]; then echo "EC2 is stopped"; exit 1; fi
+                    AGENT_IP=$(curl -fsS https://checkip.amazonaws.com)
+
+                    RULE="--group-id $SG_ID --protocol tcp --port 22 --cidr $AGENT_IP/32"
+                    aws ec2 authorize-security-group-ingress $RULE
+                    trap 'aws ec2 revoke-security-group-ingress $RULE' EXIT
+
+                    echo "$EC2_IP $EC2_HOST_KEY" > known_hosts
+                    OPTS="-i $KEY -o UserKnownHostsFile=known_hosts -o StrictHostKeyChecking=yes"
+                    scp $OPTS "$(Pipeline.Workspace)/app/$RELEASE.tar.gz" "ec2-user@$EC2_IP:/tmp/"
+                    ssh $OPTS "ec2-user@$EC2_IP" "bash -s -- $RELEASE" < deploy.sh
+                  displayName: Deploy over SSH
+                  env:
+                    AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
